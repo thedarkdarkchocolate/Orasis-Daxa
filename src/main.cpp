@@ -443,12 +443,6 @@ int main(int argc, char const *argv[])
         daxa::ImageUsageFlagBits::COLOR_ATTACHMENT | daxa::ImageUsageFlagBits::SHADER_SAMPLED | daxa::ImageUsageFlagBits::SHADER_STORAGE);
     daxa::ImageId bloom_pong_image_ID = createAttachment(GPU, swapchain, daxa::Format::R16G16B16A16_SFLOAT, "Bloom pong image",
         daxa::ImageUsageFlagBits::COLOR_ATTACHMENT | daxa::ImageUsageFlagBits::SHADER_SAMPLED | daxa::ImageUsageFlagBits::SHADER_STORAGE);
-
-    // Depth Shadow Map
-    daxa::ImageId shadow_depth_map_ID = createCustomAttachment(GPU, {1024, 1024}, daxa::Format::D32_SFLOAT, "Shadow_Depth_map",
-        daxa::ImageUsageFlagBits::DEPTH_STENCIL_ATTACHMENT | daxa::ImageUsageFlagBits::SHADER_SAMPLED);
-
-
         
     // Scene decleration
 
@@ -456,18 +450,17 @@ int main(int argc, char const *argv[])
     
     uint32_t sponza = scene.add(ASSET_DIR "/glb/Sponza.glb");
 
-    uint32_t sol = scene.add_directional_Light(2.f, glm::vec3(1.f, 0.95f, 0.85f), glm::vec3(-0.3f, -1.f, -0.4f));
+    uint32_t sol = scene.add_directional_Light(5.f, glm::vec3(1.f, 0.95f, 0.85f), glm::vec3(-0.3f, -1.f, -0.4f));
 
     uint32_t lught  = scene.add_point_Light(ASSET_DIR "/glb/Box.glb", 1.f, glm::vec3(1.f), {.translation = {0.f, 3.f, 0.f}, .scale = glm::vec3(0.2f)});
 
     scene.add_point_Light(ASSET_DIR "/glb/Box.glb", 3.f, glm::vec3(1.f, 0.1f, 0.1f), {.translation = {-10.f, 1.5f,  2.f}, .scale = glm::vec3(0.2f)}); // red
-    scene.add_point_Light(ASSET_DIR "/glb/Box.glb", 3.f, glm::vec3(0.1f, 1.f, 0.1f), {.translation = { -5.f, 1.5f, -2.f}, .scale = glm::vec3(0.2f)}); // green
-    scene.add_point_Light(ASSET_DIR "/glb/Box.glb", 3.f, glm::vec3(0.1f, 0.2f, 1.f), {.translation = {  5.f, 1.5f,  2.f}, .scale = glm::vec3(0.2f)}); // blue
+    scene.add_point_Light(ASSET_DIR "/glb/Box.glb", 3.f, glm::vec3(0.1f, 1.f, 0.1f), {.translation = { -4.95f, 1.2f, -1.8f}, .scale = glm::vec3(0.2f)}); // green
+    scene.add_point_Light(ASSET_DIR "/glb/Box.glb", 3.f, glm::vec3(0.1f, 0.2f, 1.f), {.translation = {  5.f, 1.5f,  1.f}, .scale = glm::vec3(0.2f)}); // blue
     scene.add_point_Light(ASSET_DIR "/glb/Box.glb", 3.f, glm::vec3(1.f, 0.6f, 0.1f), {.translation = { 10.f, 1.5f, -2.f}, .scale = glm::vec3(0.2f)}); // orange
     scene.add_point_Light(ASSET_DIR "/glb/Box.glb", 3.f, glm::vec3(0.8f, 0.1f, 1.f), {.translation = {  0.f, 6.f,   0.f}, .scale = glm::vec3(0.2f)}); // purple, higher up
 
-    daxa::ImageId skybox_image_ID
-    = scene.add_skybox({
+    scene.add_skybox({
         ASSET_DIR "/skybox/LearnOpenGL/right.jpg",
         ASSET_DIR "/skybox/LearnOpenGL/left.jpg",
         ASSET_DIR "/skybox/LearnOpenGL/top.jpg",
@@ -475,6 +468,8 @@ int main(int argc, char const *argv[])
         ASSET_DIR "/skybox/LearnOpenGL/front.jpg",
         ASSET_DIR "/skybox/LearnOpenGL/back.jpg"
     });
+
+    scene.updateTLAS();
 
 
     // Sampler
@@ -687,65 +682,6 @@ int main(int argc, char const *argv[])
         })
     );
 
-    daxa::ExternalTaskImage shadow_depth_image({.is_swapchain_image = false, .name = "shadow_depth_output"});
-    shadow_depth_image.set_image(shadow_depth_map_ID);
-
-    Deferred_Graph.register_image(shadow_depth_image);
-
-    Deferred_Graph.add_task(daxa::InlineTask::Raster("Shadow Depth")
-        .depth_stencil_attachment.reads_writes(shadow_depth_image)
-        .executes([&](daxa::TaskInterface ti)
-        {
-
-            daxa::ImageInfo shadow_depth_info = ti.info(shadow_depth_image.view()).value();
-
-            daxa::RenderCommandRecorder render_recorder = std::move(ti.recorder).begin_renderpass({
-                .depth_attachment = daxa::RenderAttachmentInfo{
-                    .image_view = ti.get(shadow_depth_image).view_ids[0],
-                    .load_op = daxa::AttachmentLoadOp::CLEAR,
-                    .clear_value = daxa::DepthValue(1.f),
-                },
-                .render_area = {.width = shadow_depth_info.size.x, .height = shadow_depth_info.size.y},
-
-            });
-
-            render_recorder.set_pipeline(*shadow_depth_Pipeline);
-
-            for(auto& [id, obj]: scene.m_objects)
-            {
-                
-                if(obj.m_model == nullptr) continue;
-
-
-                render_recorder.set_index_buffer({
-                    .buffer = obj.m_model->m_index_buffer_ID,
-                    .offset = 0,
-                    .index_type = daxa::IndexType::uint32
-                });
-                
-                for (auto draw: obj.m_model->m_draw_ranges)
-                {
-                    render_recorder.push_constant(shadow_ptrs{
-                        .vertices = GPU.device_address(obj.m_model->m_vertex_buffer_ID).value(),
-                        .model_M = GPU.device_address(obj.m_world_space_buff_ID).value(),
-                        .f_info = GPU.device_address(frameInfo_buff_id).value(),
-                    });
-                    
-                    
-                    render_recorder.draw_indexed({.index_count = draw.count, .first_index = draw.start});
-                }    
-            }
-
-
-            ti.recorder = std::move(render_recorder).end_renderpass();
-            
-        })
-    );
-
-
-
-
-
 
 
     daxa::ExternalTaskImage ssao_image({.is_swapchain_image = false, .name = "ssao_output"});
@@ -819,7 +755,6 @@ int main(int argc, char const *argv[])
         .fragment_shader.samples(normals_image.view())
         .fragment_shader.samples(albido_image.view())
         .fragment_shader.samples(ssao_blur_image.view())
-        .fragment_shader.samples(shadow_depth_image.view())
         .executes([&](daxa::TaskInterface ti)
         {
             daxa::ImageInfo hdr_image_info = ti.info(hdr_image.view()).value();
@@ -848,8 +783,8 @@ int main(int argc, char const *argv[])
                     .sampler_ID = repeat_sampler,
                     .sampler_clamp_to_edge_ID = clamp_to_edge_sampler,
                     .ssao_view_ID = ti.get(ssao_blur_image).view_ids[0],
-                    .shadow_map_view_ID = ti.get(shadow_depth_image).view_ids[0],
                     .skybox_view_ID = scene.m_skybox_image_view,
+                    .tlas_ID = scene.m_TLAS,
                 });
                 
                 render_recorder.draw({.vertex_count = 3});
@@ -958,6 +893,7 @@ int main(int argc, char const *argv[])
     // FPS counter: count frames, print the average once per second
     float fps_timer = 0.f;
     int fps_frames = 0;
+    float fps_display = 0;
 
     while(!window.should_close())
     {
@@ -994,14 +930,6 @@ int main(int argc, char const *argv[])
             window.swapchain_out_of_date = false;
         }
 
-        // ImGui
-        ImGui_ImplGlfw_NewFrame();
-        ImGui::NewFrame();
-        ImGui::Begin("UI");
-        ImGui::SliderFloat("Exposure", &exposure, 0.1f, 10.f);
-        ImGui::End();
-        ImGui::Render();
-
         // Time step
         auto newTime = std::chrono::high_resolution_clock::now();
         float dt = std::chrono::duration<float, std::chrono::seconds::period>(newTime - currTime).count();
@@ -1009,13 +937,28 @@ int main(int argc, char const *argv[])
 
         fps_timer += dt;
         fps_frames++;
-        if (fps_timer >= 1.f)
+
+        if (fps_timer >= 0.5f) // update twice a second
         {
-            std::cout << "FPS: " << fps_frames / fps_timer << "  (" << 1000.f * fps_timer / fps_frames << " ms)" << std::endl;
+            fps_display = fps_frames / fps_timer;
             fps_timer = 0.f;
             fps_frames = 0;
         }
 
+        
+        // ImGui
+        ImGui_ImplGlfw_NewFrame();
+        ImGui::NewFrame();
+        ImGui::Begin("UI");
+
+        ImGui::LabelText("FPS", "%.f", fps_display);  
+        ImGui::SliderFloat("Exposure", &exposure, 0.1f, 10.f);
+        ImGui::End();
+        ImGui::Render();
+        
+
+        //----------------
+        
         cameraController.moveInPlaneXZ(window.glfw_window_ptr, cameraObj, dt);
         camera.setViewMatrixYXZ(cameraObj.m_transform.translation, cameraObj.m_transform.rotation);
         camera.setCameraPos(cameraObj.m_transform.translation);
@@ -1063,7 +1006,6 @@ int main(int argc, char const *argv[])
     GPU.destroy_image(hdr_image_ID);
     GPU.destroy_image(bloom_image_ID);
     GPU.destroy_image(bloom_pong_image_ID);
-    GPU.destroy_image(shadow_depth_map_ID);
 
 
 

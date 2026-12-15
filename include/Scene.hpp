@@ -16,6 +16,9 @@ struct Scene {
     std::vector<uint32_t> m_point_light_Objects_IDs;
     std::vector<uint32_t> m_directional_light_Objects_IDs;
 
+    // Scene TLAS
+    daxa::TlasId m_TLAS;
+
     // Skybox image
     daxa::ImageId m_skybox_ID;
     daxa::ImageViewId m_skybox_image_view;
@@ -188,6 +191,88 @@ struct Scene {
         return id;
 
     }
+
+    void updateTLAS()
+    {
+
+        std::vector<daxa_BlasInstanceData> blas_instances;
+
+        for(auto& [id, object] : m_objects)
+        {
+            if (object.isLight) continue;
+            if (object.m_model == nullptr) continue;
+            if (object.m_model->m_blas.is_empty()) continue;
+
+            blas_instances.emplace_back(
+                daxa_BlasInstanceData{
+                    .transform = to_daxa_mat3x4(object.m_transform.mat4()),
+                    .instance_custom_index = 0,
+                    .mask = 0xFF,
+                    .instance_shader_binding_table_record_offset = 0,
+                    .flags = DAXA_GEOMETRY_INSTANCE_FORCE_OPAQUE,
+                    .blas_device_address = m_GPU.device_address(object.m_model->m_blas).value(),
+                }
+            );
+
+        }
+
+        if (!blas_instances.size()) return;
+
+        daxa::BufferId instance_Blas_buffer = m_GPU.create_buffer({
+            .size = sizeof(daxa_BlasInstanceData) * blas_instances.size(),
+            .memory_flags = daxa::MemoryFlagBits::HOST_ACCESS_RANDOM,
+            .name = "TLAS instances"
+        });
+
+        daxa_BlasInstanceData* instance_Blas_buffer_ptr = m_GPU.buffer_host_address_as<daxa_BlasInstanceData>(instance_Blas_buffer).value();
+
+        memcpy(instance_Blas_buffer_ptr, blas_instances.data(), sizeof(daxa_BlasInstanceData) * blas_instances.size());
+
+        auto blas_instances_info = std::array{daxa::TlasInstanceInfo{
+            .data = m_GPU.device_address(instance_Blas_buffer).value(),
+            .count = (u32)blas_instances.size(),
+            .is_data_array_of_pointers = false,
+            .flags = daxa::GeometryFlagBits::OPAQUE,
+        }};
+
+
+        auto tlas_build_info = daxa::TlasBuildInfo{.instances = blas_instances_info};
+        daxa::AccelerationStructureBuildSizesInfo const tlas_sizes = m_GPU.tlas_build_sizes(tlas_build_info);
+
+        m_TLAS = m_GPU.create_tlas({
+            .size = tlas_sizes.acceleration_structure_size,
+            .name = "scene TLAS",
+        });
+
+        u64 const scratch_alignment = m_GPU.properties()
+                                    .acceleration_structure_properties.value()
+                                    .min_acceleration_structure_scratch_offset_alignment;
+
+        daxa::BufferId tlas_scratch = m_GPU.create_buffer({
+            .size = daxa::align_up(tlas_sizes.build_scratch_size, scratch_alignment),
+            .name = "tlas scratch",
+        });
+
+        tlas_build_info.dst_tlas = m_TLAS;
+        tlas_build_info.scratch_data = m_GPU.device_address(tlas_scratch).value();
+
+
+        daxa::CommandRecorder recorder = m_GPU.create_command_recorder({.name = "acceleration structure build"});
+
+        recorder.build_acceleration_structures({.tlas_build_infos = std::array{tlas_build_info}});
+
+        recorder.pipeline_barrier({
+            .src_access = daxa::AccessConsts::ACCELERATION_STRUCTURE_BUILD_WRITE,
+            .dst_access = daxa::AccessConsts::READ,
+        });
+
+
+        m_GPU.submit_commands({.command_lists = std::array{recorder.complete_current_commands()}});
+
+        m_GPU.destroy_buffer(tlas_scratch);
+        m_GPU.destroy_buffer(instance_Blas_buffer);
+
+    }
     
     GameObject& get(uint32_t id)
     {
@@ -226,6 +311,8 @@ struct Scene {
             m_GPU.destroy_image(m_skybox_ID);
         if(!m_skybox_image_view.is_empty())
             m_GPU.destroy_image_view(m_skybox_image_view);
+
+        m_GPU.destroy_tlas(m_TLAS);
     }   
 
     

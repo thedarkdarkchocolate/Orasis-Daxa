@@ -6,7 +6,8 @@ DAXA_DECL_PUSH_CONSTANT(ssao_ptrs, push)
 
 #define sampleProjPos sampleUVPos
 #define sampleNDCPos sampleUVPos
-#define sampleWorldPos sampleUVPos
+
+#define samplePosTangent sampleViewPos
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -47,10 +48,9 @@ void main()
     {
         // This is the sample in the correct oriantation in perspective with the normal and it's oriantation 
         vec3 samplePosTangent = TBN * deref(push.SSAO).samples[i];
-        samplePosTangent = FragPos + samplePosTangent * radius;
+        sampleViewPos = FragPos + samplePosTangent * radius;
 
-        vec4 sampleWorldPos = vec4(samplePosTangent, 1.0);
-        sampleProjPos = proj *  sampleWorldPos;
+        vec4 sampleProjPos = proj * vec4(sampleViewPos, 1.0);
         sampleNDCPos.xyz /= sampleProjPos.w; // w compomnent is written through the proj matrix and dividing the coords with w gives the x,y,z ranges [-1, 1]
         sampleUVPos.xyz  = sampleNDCPos.xyz * 0.5 + 0.5; // and here we are normilizing them between 0, 1 (uv) coords
 
@@ -62,7 +62,7 @@ void main()
         float actualDepthAtSample = samplePosition.z;
         
         float rangeCheck = smoothstep(0.0, 1.0, radius / abs(FragPos.z - actualDepthAtSample));
-        occlusion += (actualDepthAtSample <= sampleUVPos.z - bias ? 1.0 : 0.0) * rangeCheck;   
+        occlusion += (actualDepthAtSample <= sampleViewPos.z - bias ? 1.0 : 0.0) * rangeCheck;   
     }
     occlusion = 1.0 - (occlusion / kernelSize);
     imageStore(daxa_image2D(push.output_view_ID), pixel, vec4(occlusion));

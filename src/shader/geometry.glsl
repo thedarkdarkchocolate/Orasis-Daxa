@@ -8,6 +8,11 @@ DAXA_DECL_PUSH_CONSTANT(buffer_ptrs, push)
 // ---------------- VERTEX START ----------------
 #if DAXA_SHADER_STAGE == DAXA_SHADER_STAGE_VERTEX
 
+#define proj deref(push.proj_view_matrices).proj
+#define view deref(push.proj_view_matrices).view
+#define model deref(push.model_M).model
+#define trans_inversed_model deref(push.model_M).inverse_trans_model
+
 
 layout(location = 0) out daxa_f32vec4 out_pos;
 layout(location = 1) out daxa_f32vec3 out_norm;
@@ -23,24 +28,16 @@ void main()
 
     Vertex vert = deref_i(push.vertices, gl_VertexIndex);
 
-    mat4 proj = deref(push.proj_view_matrices).proj;
-    mat4 view = deref(push.proj_view_matrices).view;
-    mat4 model = deref(push.model_M).model;
 
-
-
-
-    gl_Position = proj * view * model * vec4(vert.position, 1);
-
-    out_pos = view * model * vec4(vert.position, 1.0);
+    out_pos = view * (model * vec4(vert.position, 1.0));
     out_col = vert.color;
-    out_norm = mat3(transpose(inverse(view * model))) * vert.normal;
-    // out_norm = normalize(vert.normal);
+    out_norm = mat3(view) * (mat3(trans_inversed_model) * vert.normal);
     out_uv = vert.uv;
 
-    out_tang = mat3(view * model) * vert.tangent.xyz;
-    out_bitang = cross(out_tang, out_norm) * vert.tangent.w;
+    out_tang = mat3(view) * (mat3(model) * vert.tangent.xyz);
+    out_bitang = cross(out_norm, out_tang) * vert.tangent.w;
 
+    gl_Position = proj * out_pos;
 }
 
 

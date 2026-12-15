@@ -45,7 +45,7 @@ void main()
     hdrColor += bloomColor; // additive blending
     // tone mapping
     vec3 result = vec3(1.0) - exp(-hdrColor * push.exposure);
-    // also gamma correct while we're at it       
+    // gamma      
     result = pow(result, vec3(1.0 / push.gamma));
     outColor = vec4(result, 1.0);
 

@@ -13,7 +13,7 @@ struct TransformComponent
     glm::vec3 scale{1.f};
     glm::vec3 rotation{};
 
-    glm::mat4 mat4() {
+    glm::mat4 mat4() const {
         
         const float c3 = glm::cos(rotation.z);
         const float s3 = glm::sin(rotation.z);
@@ -92,6 +92,7 @@ struct GameObject
     glm::vec3 color;
 
     // Light Compomnent
+    bool isLight = false;
     std::unique_ptr<PointLightComponent> m_pointLight;
     std::unique_ptr<DirectionalLightComponent> m_dirLight;
     
@@ -116,6 +117,7 @@ struct GameObject
     m_world_space_buff_ID {other.m_world_space_buff_ID},
     m_world_space_ptr {other.m_world_space_ptr},
     color {other.color},
+    isLight {other.isLight},
     m_pointLight {std::move(other.m_pointLight)},
     m_dirLight {std::move(other.m_dirLight)}
     {   
@@ -129,6 +131,7 @@ struct GameObject
         m_world_space_buff_ID = other.m_world_space_buff_ID;
         m_world_space_ptr = other.m_world_space_ptr;
         color = other.color;
+        isLight = other.isLight;
         m_pointLight = std::move(other.m_pointLight);
         m_dirLight = std::move(other.m_dirLight);
         other.m_model.reset();
@@ -163,6 +166,8 @@ struct GameObject
         gameObj.m_pointLight->intensity = intensity;
         gameObj.m_pointLight->light_color = color;
 
+        gameObj.isLight = true;
+
         return gameObj;
             
     }
@@ -176,16 +181,11 @@ struct GameObject
         gameObj.m_dirLight->light_dir = glm::normalize(light_dir);;
         gameObj.m_dirLight->light_color = color;
 
+        gameObj.isLight = true;
+
         return gameObj;
             
     }
-
-    static GameObject createSkybox()
-    {
-        GameObject gameObj = GameObject::createGameObject();
-
-        return gameObj;
-    } 
 
     void setPosition(glm::vec3 pos)
     {
@@ -197,7 +197,7 @@ struct GameObject
     {
         
         if (m_world_space_ptr != nullptr)
-            m_world_space_ptr[0] = {.model = to_daxa(m_transform.mat4())};
+            m_world_space_ptr[0] = {.model = to_daxa(m_transform.mat4()), .inverse_trans_model = to_daxa(glm::transpose(glm::inverse(m_transform.mat4())))};
     }
 };
 uint32_t GameObject::currID = 0;

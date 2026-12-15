@@ -24,6 +24,7 @@ struct Projection_View_Matrix
 struct Model_Matrix 
 {
     daxa_f32mat4x4 model;
+    daxa_f32mat4x4 inverse_trans_model;
 };
 
 struct PointLight 
@@ -93,6 +94,7 @@ struct buffer_ptrs
     
 };
 
+#if defined(__cplusplus) || defined(DAXA_RAY_TRACING)
 struct lighting_ptrs
 {
     daxa_BufferPtr(G_Buffer) gBuffer;
@@ -102,10 +104,11 @@ struct lighting_ptrs
     daxa_SamplerId sampler_ID;
     daxa_SamplerId sampler_clamp_to_edge_ID;
     daxa_ImageViewId ssao_view_ID;
-    daxa_ImageViewId shadow_map_view_ID;
     daxa_ImageViewId skybox_view_ID;
-
+    daxa_TlasId tlas_ID;
+    
 };
+#endif
 
 struct shadow_ptrs 
 {

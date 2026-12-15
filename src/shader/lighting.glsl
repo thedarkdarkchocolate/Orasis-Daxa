@@ -1,6 +1,10 @@
+#define DAXA_RAY_TRACING 1
+#extension GL_EXT_ray_query : enable
+
 #include <daxa/daxa.inl>
 
 #include <shared.inl>
+
 
 // Enables the push constant MyPushConstant 
 DAXA_DECL_PUSH_CONSTANT(lighting_ptrs, push)
@@ -41,9 +45,12 @@ void main()
 
 // ---------------- FRAGMENT START ----------------
 
+
+#define tlas daxa_accelerationStructureEXT(push.tlas_ID)
 #define fr (deref(push.f_info))
 
 layout(location = 0) in vec2 FragUV;
+// This frag pos is calculated with z = 1 so max depth 
 layout(location = 1) in vec4 in_Frag_world_pos;
 
 layout(location = 0) out daxa_f32vec4 outColor;
@@ -53,18 +60,39 @@ layout(location = 1) out daxa_f32vec4 outBloomColor;
 float ambientStrenght = 0.001;
 
 
-float ShadowCalculation(vec4 fragPosLSpc, float bias)
+bool trace_ray(vec3 ray_origin, vec3 ray_direction, rayQueryEXT rayQ, uint flags, uint cull_mask, float ray_t_min, float ray_t_max)
 {
-    // NDC [-1, 1]
-    vec3 projectedCoords = fragPosLSpc.xyz / fragPosLSpc.w;
-    // [0, 1]
-    projectedCoords.xy = projectedCoords.xy * 0.5 + 0.5; 
-    float closestDepth = texture(daxa_sampler2D(push.shadow_map_view_ID, push.sampler_clamp_to_edge_ID), projectedCoords.xy).r;
-    
-    float shadow = projectedCoords.z - bias > closestDepth ? 1.0 : 0.0;
 
-    return shadow;
+    rayQueryInitializeEXT(rayQ, tlas, flags, cull_mask, ray_origin, ray_t_min, ray_direction, ray_t_max);
+
+    // The geometry is opaque so you do not need to check the return value
+    rayQueryProceedEXT(rayQ);
+
+    const bool committed_intersection = true;
+    return rayQueryGetIntersectionTypeEXT(rayQ, committed_intersection) != gl_RayQueryCommittedIntersectionNoneEXT;
+
+
 }
+
+bool rayTracingShadowCalculation(vec3 ray_orig, vec3 ray_direction, vec3 normal, float ray_range)
+{
+    if (dot(normal, ray_direction) <= 0)
+        // Skip fragments that are not facing the light
+        return false;
+
+    rayQueryEXT rayQ;
+    uint flags = gl_RayFlagsCullNoOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT;
+    uint cull_mask = 0xFF;
+
+    float ray_t_min = 0.001;
+    float ray_t_max = ray_range;
+
+    return !trace_ray(ray_orig, ray_direction, rayQ, flags, cull_mask, ray_t_min, ray_t_max);
+
+}
+
+
+
 
 void main()
 {
@@ -76,11 +104,12 @@ void main()
         outBloomColor = vec4(0.0, 0.0, 0.0, 1.0);
         return;
     }
+    vec3 worldFragPos = vec3((fr.viewToWorld) * vec4(FragPos, 1.0));
 
     vec4 tmpNorm = texture(daxa_sampler2D(deref(push.gBuffer).attachments[1], push.sampler_ID), FragUV);
     vec3 FragAlbido = texture(daxa_sampler2D(deref(push.gBuffer).attachments[2], push.sampler_ID), FragUV).xyz;
 
-    // The w comp stores if the fragment is owned by a light if yes its value is > 0
+    // The w comp stores light intensity so if the fragment is owned by a light its value is > 0
     if (tmpNorm.w > 0.0)
     {
         outColor = vec4(FragAlbido * tmpNorm.w, 1.0);
@@ -88,7 +117,9 @@ void main()
         return;
     }
 
-    vec3 FragNorm = tmpNorm.xyz;
+    vec3 FragNorm = normalize(tmpNorm.xyz);
+    vec3 worldSpaceNorm = normalize((mat3(fr.viewToWorld)) * tmpNorm.xyz);
+
     float AmbientOcclusion = texture(daxa_sampler2D(push.ssao_view_ID, push.sampler_ID), FragUV).r;
     
     vec3 lighting_result = vec3(0);
@@ -101,32 +132,35 @@ void main()
         float dist = distance(lightPos, FragPos);
         float attenuation = 1.0/max((dist * dist), 0.01); 
 
+        if (attenuation * fr.plights[i].intensity < 0.01) continue;
 
-        vec3 norm = normalize(FragNorm);
         vec3 lightDir = normalize(lightPos - FragPos);
-        vec3 diffuse = max(dot(lightDir, norm), 0.0) * fr.plights[i].color;
+        vec3 diffuse = max(dot(lightDir, FragNorm), 0.0) * fr.plights[i].color;
         // The reflect excpect the vector to be from the lights source to the fragment so we have to recverse the lightdir
-        float spec = pow(max(dot(reflect(-lightDir, norm), normalize(-FragPos)), 0.0), 64);
+        float spec = pow(max(dot(reflect(-lightDir, FragNorm), normalize(-FragPos)), 0.0), 64);
 
-        lighting_result += (diffuse + spec * fr.plights[i].color) * attenuation * fr.plights[i].intensity;
+        float shadow = 1.0;
+        if(!rayTracingShadowCalculation(worldFragPos, normalize(fr.plights[i].position - worldFragPos), worldSpaceNorm, dist))
+            shadow = 0.0;
+
+        lighting_result += (diffuse + spec * fr.plights[i].color) * attenuation * fr.plights[i].intensity * shadow;
 
     }
 
     for (int i = 0; i < fr.dlightCount; i++)
     {
-        vec3 norm = normalize(FragNorm);
         vec3 l_dir = normalize(mat3(deref(push.proj_view_matrices).view) * -fr.dlights[i].dir);
 
-        vec3 diffuse = max(dot(l_dir, norm), 0.0) * fr.dlights[i].color;
+        vec3 diffuse = max(dot(l_dir, FragNorm), 0.0) * fr.dlights[i].color;
         // The reflect excpect the vector to be from the lights source to the fragment so we have to recverse the lightdir
-        float spec = pow(max(dot(reflect(-l_dir, norm), normalize(-FragPos)), 0.0), 64);
+        float spec = pow(max(dot(reflect(-l_dir, FragNorm), normalize(-FragPos)), 0.0), 64);
 
-        // Its a bias that solves acne. It help neighboor fragment to have the correct depth value relative to texel that can be spread across many fragments
-        // in the case a fragment is a little to right of the center of texel the depth value changes by a bit
-        // so it might be a bit behind the relative to texel and it will be drawn as a shadow 
-        float shadow_texel_bias = max(0.05 * (1.0 - dot(norm, l_dir)), 0.005);
-        lighting_result += (diffuse + spec * fr.dlights[i].color) * (1 - ShadowCalculation(fr.dlights[i].viewToLightSpace * vec4(FragPos, 1.0), shadow_texel_bias)) * fr.dlights[i].intensity;
+        float shadow = 1.0;
+        if(!rayTracingShadowCalculation(worldFragPos, -fr.dlights[i].dir, worldSpaceNorm, 1e4))
+            shadow = 0.0;
 
+        lighting_result += (diffuse + spec * fr.dlights[i].color) * fr.dlights[i].intensity * shadow;
+            
     }
 
 

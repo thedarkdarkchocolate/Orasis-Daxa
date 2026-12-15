@@ -52,6 +52,9 @@ struct Model {
     std::vector<Draw_Indices> m_draw_ranges;
     daxa::u32 index_count = 0;
 
+    // BLAS
+    daxa::BlasId m_blas;
+
     Model(daxa::Device GPU, const char* fp)
     : m_GPU{GPU}, filepath{fp}
     {
@@ -61,6 +64,7 @@ struct Model {
         assert(loaded);
 
         createBuffer();
+        uploadBLAS();
     }
     
     Model(Model const &) = delete;
@@ -76,6 +80,9 @@ struct Model {
         for (auto& image: m_images_IDs)
             if (!image.is_empty())
                 m_GPU.destroy_image(image);
+
+        if(!m_blas.is_empty())
+            m_GPU.destroy_blas(m_blas);
     }
 
 
@@ -142,6 +149,72 @@ struct Model {
         }
 
         return slot;
+    }
+
+    bool uploadBLAS()
+    {
+
+        u32 totalVertices = m_vertices.size();
+        u32 totalIndicies = m_indices.size();
+
+        if (!totalVertices)
+        {
+            std::cout << "Attemp to pass a model with no vertices into BLAS" << "\n";
+            return false;
+        }
+
+
+
+        auto blas_geometry_info = std::array{daxa::BlasTriangleGeometryInfo{
+            .vertex_format = daxa::Format::R32G32B32_SFLOAT,
+            .vertex_data = m_GPU.device_address(m_vertex_buffer_ID).value(),
+            .vertex_stride = sizeof(Vertex_HOST),
+            .max_vertex = totalVertices - 1,
+            .index_data = m_GPU.device_address(m_index_buffer_ID).value(),
+            .count = totalIndicies / 3 ,
+
+        }};
+
+        auto blas_build_info = std::array{daxa::BlasBuildInfo{.geometries = blas_geometry_info}};
+        daxa::AccelerationStructureBuildSizesInfo const blas_sizes = m_GPU.blas_build_sizes(blas_build_info[0]);
+
+        m_blas = m_GPU.create_blas({
+            .size = blas_sizes.acceleration_structure_size,
+            .name = std::string(filepath) + ": BLAS",
+        });
+
+        u64 const scratch_alignment = m_GPU.properties()
+                                           .acceleration_structure_properties.value()
+                                           .min_acceleration_structure_scratch_offset_alignment;
+        
+        daxa::BufferId blas_srcatch = m_GPU.create_buffer({
+            .size = daxa::align_up(blas_sizes.build_scratch_size, scratch_alignment),
+            .name = std::string(filepath) + ": BLAS scratch alignment"
+        });
+
+
+
+        blas_build_info[0].dst_blas = m_blas;
+        blas_build_info[0].scratch_data = m_GPU.device_address(blas_srcatch).value();
+
+
+        daxa::CommandRecorder recorder = m_GPU.create_command_recorder({.name = "acceleration structure build"});
+
+        // It's at this point that the vertex_buffer and index_buffer must contain valid data for the blas to be built from.
+
+        recorder.build_acceleration_structures({.blas_build_infos = blas_build_info});
+
+        recorder.pipeline_barrier({
+            .src_access = daxa::AccessConsts::ACCELERATION_STRUCTURE_BUILD_WRITE,
+            .dst_access = daxa::AccessConsts::ACCELERATION_STRUCTURE_BUILD_READ,
+        });
+
+
+        m_GPU.submit_commands({.command_lists = std::array{recorder.complete_current_commands()}});
+
+        m_GPU.destroy_buffer(blas_srcatch);
+
+        return true;
     }
 
 

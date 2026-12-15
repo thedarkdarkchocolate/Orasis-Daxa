@@ -176,6 +176,14 @@ Progress (dated, oldest first; add a new dated entry, never rewrite an old one):
   (`assets/skybox/LearnOpenGL/`, order right, left, top, bottom, front, back) with stb forced to 4 channels into one
   `R8G8B8A8_SRGB` image with `COMPATIBLE_CUBE` and 6 layers, one staging buffer + submit per face; `m_skybox_ID` is
   destroyed in `Scene`'s cleanup. The view goes to the shader as `cubemap_view_ID` (`main.cpp`).
+- **2026-12-15**: Not committed. Found in place (done by the owner earlier): skybox ray reconstructed correctly in
+  `lighting.glsl` (vertex: NDC at z = 1 → `fr.projToView` → `fr.viewToWorld`, vec4 interpolated undivided, divided per
+  fragment, minus `fr.cameraPos`; sky detected by `FragPos == vec3(0)`), and **ray-traced shadows** (ray query against a
+  TLAS, `rayTracingShadowCalculation`) for point and directional lights; `ShadowCalculation` is gone. Done today: matrix
+  fix in `geometry.glsl`. `Model_Matrix.inverse_trans_model` is written in `GameObject::updateTransform()`; the vertex
+  shader does `out_pos = view * (model * pos)`, `gl_Position = proj * out_pos`, normal
+  `mat3(view) * (mat3(IT) * n)`, tangent `mat3(view) * (mat3(model) * t)`. Bitangent now `cross(N, T) * w` (glTF order).
+  Not yet checked on screen by the owner.
 
 Open (current; remove items as they are done):
 - `Scene::add_skybox` upload bugs that happen to work on this driver (usage is now `TRANSFER_DST`, fixed): the
@@ -184,11 +192,22 @@ Open (current; remove items as they are done):
   second call, `destroy_image` leaves the stale ID in `m_skybox_ID`, `is_empty()` stays false, nothing is recreated,
   Daxa aborts on the destroyed ID, and the old view is never destroyed. `stbi_set_flip_vertically_on_load(true)`:
   cubemap faces are not flipped (LearnOpenGL doesn't flip them), and the flag is global stb state.
-- Skybox direction in `lighting.glsl:68`: `vec3(FragUV, 1.0) - (view * (0,0,-1,0)).xyz` is not the ray through the
-  pixel (UV is 0..1, not NDC; the result is in view space, but the cube is in world space). Expected: the sky stretches
-  or slides when looking around. The usual approach: NDC → inverse projection → view-space ray →
-  `transpose(mat3(view))` → world. `GameObject::createSkybox()` is an empty leftover.
-- **FIX: remove the `GPU.wait_idle()` at the top of the main loop (`main.cpp`, before `update_FrameInfo`).** It is a test
+- **NEXT (owner, 2026-12-15): moving sun.** Start small: one ImGui slider for elevation `e` (0..90°), each frame
+  `scene.get(sol).m_dirLight->light_dir = -(0, sin e, cos e)` (radians). Then azimuth `a`:
+  toSun = `(cos e sin a, sin e, cos e cos a)`. `update_FrameInfo` already copies `light_dir` each frame. Open
+  questions given: normalising, `e < 0`, degrees → radians.
+- Skybox, optional: `viewToWorld * vec4(p, 0)` would drop `cameraPos` (owner understood the `w = 0` idea); sky test
+  could be `length(normal.xyz) == 0`. Owner to run the checks: turn, walk (sky must not move), up/down, mirroring.
+  `GameObject::createSkybox()` is an empty leftover.
+- Shadow-map pass is dead: "Shadow Depth" task, `shadow_depth_Pipeline`, `shadow_depth_map_ID` in `main.cpp` still run
+  every frame but `lighting.glsl` no longer reads the map. Remove (or keep for comparison, but then
+  `shadow_depth.glsl:21` needs `lightSpace * (model * pos)`).
+- Matrix leftovers in `forward.glsl` (not executed): line 34 `transpose(inverse(model))` per vertex → use
+  `inverse_trans_model`; line 30 needs parentheses. `updateTransform()` calls `m_transform.mat4()` twice (nit).
+- Check the bitangent fix on screen: one light above Sponza's bricks, the top edges should be lit.
+- Possible next: GPU timestamp queries per pass (`TimelineQueryPool`); `dt` includes GPU time only because of
+  `wait_idle`, and vsync can hide changes.
+- **FIX: remove the `GPU.wait_idle()` in the main loop (`main.cpp`, now right after `Deferred_Graph.execute`).** It is a test
   that proved a CPU/GPU race: `FrameInfo` and the camera-matrix buffer exist once, and the CPU overwrites them for the
   next frame while the GPU still renders the previous one, so shadows break up when the camera moves fast. The wait hides
   it at the cost of all CPU/GPU overlap. Real fix: give each frame in flight its own copy of that data (rotating buffers,
@@ -198,37 +217,28 @@ Open (current; remove items as they are done):
   `push.gamma`; `bloom_blur.glsl` has no early return for invocations past the image edge (dispatch rounds up to 8).
   Later: blurring at full resolution gives a small radius; a downsampled mip chain is the usual next step.
   Gamma must stay 2.2 (owner tried 1.2 for looks; tune ambient/light/exposure instead).
-- **MAJOR FIX, must be done (owner asked not to forget it, 2026-11-23): stop recomputing matrices per vertex in
-  `geometry.glsl`.** Line 37 does `transpose(inverse(view * model))` for every vertex, every frame, with the same result
-  for all vertices of an object; lines 33/35/41 also redo `proj * view * model` / `view * model`. Do it before bloom is
-  finished or at the latest before parallax mapping. The owner proposed uploading
-  `transpose(inverse(view * model))`, `view * model` and `proj * view * model`. Advice given on 2026-11-02, owner's choice
-  still to confirm: per-object per-frame uploads aren't needed. Store only the world normal matrix (add
-  `daxa_f32mat4x4 normal` after `model` in `Model_Matrix`; mat4 because buffer layout pads mat3 columns; write
-  `transpose(inverse(m))` in `GameObject::updateTransform()`). `view` is rigid, so the view-space normal is
-  `mat3(view) * (mat3(deref(push.model_M).normal) * vert.normal)`. Position: `viewPos = view * (model * pos)`, then
-  `gl_Position = proj * viewPos`. Tangent: `mat3(view) * (mat3(model) * tangent)`. `forward.glsl` can use the same normal
-  matrix without `view`.
 - Perf: `forward.glsl:70` still copies the whole `FrameInfo` (`FrameInfo fr = deref(push.f_info);`); `lighting.glsl`
   is fixed. Not urgent while `Forward_Graph` is not executed.
-- Shadows, still open: bias values were copied from LearnOpenGL (far plane 7.5) but here the ortho depth spans
-  `far - near` = 49 world units linearly, so 0.05 ≈ 2.45 units and 0.005 ≈ 0.25 units (risk of peter-panning; owner to
-  check where shadows meet the floor). Nothing outside the shadow map treated as lit (`clamp_to_edge` stretches edge
-  texels; z > 1 not handled), point-light cubes cast shadows,
-  hard edges (PCF), only `dlights[0]` has a shadow map. `update_FrameInfo` takes `Camera` by value (should be `const&`).
-- **Check before parallax: bitangent sign.** `geometry.glsl:42` uses `cross(out_tang, out_norm) * w`; glTF defines
-  `cross(normal, tangent) * w`, so it looks inverted. Parallax builds on the same TBN.
+- `update_FrameInfo` takes `Camera` by value (should be `const&`). RT shadows are hard-edged; soft version = jitter the
+  ray over a light disc (noisy, needs blur/accumulation).
 - Forward still lights the light cubes (only deferred has the emissive path).
 - Deferred: the G-buffer view IDs reach `lighting.glsl` through a host-written buffer (`G_Buffer`, `g_Buffer_views_ID`,
   `rewrite_GBuffer_views`, `task_buffer`). Planned: push `ti.get(image).view_ids[0]` x3 directly in `lighting_ptrs` and
   delete the buffer, the lambda, the task buffer and the `G_Buffer` struct (removes a one-frame race on resize).
-- Deferred: background pixels come out black (albedo cleared to alpha 0); nothing checks alpha yet.
 - `KHR_texture_transform` offset and rotation are ignored (only scale is applied).
 - `Model.hpp`, non-indexed branch: `draw_range.count = primative.indices->count` dereferences a null pointer; should be
   `pos->count`. Not hit by the current assets.
 - `Model::m_hasTexture` and `Model::m_empty_ImageID` are leftovers and can be removed.
 - No mipmaps.
-- Later: parallax mapping, after the two items at the top of this list.
+- Later: parallax mapping (matrix fix and bitangent are done; check the bitangent on screen first).
+- **UPGRADE NOTE (owner, 2026-11-27): split `main.cpp` into render-pass modules.** Owner wants a class with static
+  functions (they asked whether it's called a singleton) where each one sets up one pass (pipeline + task), hardcoded,
+  so `main` reads like "add deferred, add SSAO, ..." instead of hundreds of lines. Not designed yet; owner designs it.
+  Note given: this is not a singleton (a singleton is one global instance of a class); static functions grouped in a
+  class or namespace are the simpler version of the same idea.
+- Later: sun and moon. A cubemap can't move its sun, so: rotate `dlights[0].dir` over time, draw the sun/moon disc in
+  the sky shader where the pixel direction is close to the light direction, fade day/night cubemaps by sun height (sky
+  images must have no sun baked in). Full version: procedural sky (atmospheric scattering).
 
 Update this section when a step is finished: append a dated entry to Progress (the dates are the owner's record of
 progress) and update Open.
