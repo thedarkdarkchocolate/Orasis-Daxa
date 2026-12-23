@@ -4,6 +4,8 @@
 
 DAXA_DECL_PUSH_CONSTANT(ssao_ptrs, push)
 
+#define gBuff deref(push.gBuffer).attachments
+
 #define sampleProjPos sampleUVPos
 #define sampleNDCPos sampleUVPos
 
@@ -26,7 +28,7 @@ void main()
 
     mat4 proj = deref(push.proj_view_matrices).proj;
 
-    vec4 FragPosition = texelFetch(daxa_sampler2D(deref(push.gBuffer).attachments[0], push.sampler_ID), pixel, 0);
+    vec4 FragPosition = texelFetch(daxa_sampler2D(gBuff[0], push.sampler_ID), pixel, 0);
     
     // w is 0 for pixels with no geometry(empty space) so we skip
     if (FragPosition.w == 0.0)
@@ -36,7 +38,7 @@ void main()
     }
 
     vec3 FragPos = FragPosition.xyz;
-    vec3 FragNorm = texelFetch(daxa_sampler2D(deref(push.gBuffer).attachments[1], push.sampler_ID), pixel, 0).xyz;
+    vec3 FragNorm = texelFetch(daxa_sampler2D(gBuff[1], push.sampler_ID), pixel, 0).xyz;
     
 
     vec3 tangent = normalize(randomVec - FragNorm * dot(randomVec, FragNorm));
@@ -54,7 +56,7 @@ void main()
         sampleNDCPos.xyz /= sampleProjPos.w; // w compomnent is written through the proj matrix and dividing the coords with w gives the x,y,z ranges [-1, 1]
         sampleUVPos.xyz  = sampleNDCPos.xyz * 0.5 + 0.5; // and here we are normilizing them between 0, 1 (uv) coords
 
-        vec4 samplePosition = textureLod(daxa_sampler2D(deref(push.gBuffer).attachments[0], push.sampler_ID), sampleUVPos.xy, 0);
+        vec4 samplePosition = textureLod(daxa_sampler2D(gBuff[0], push.sampler_ID), sampleUVPos.xy, 0);
         // w is 1 where geometry was drawn and 0 where the G-buffer is still cleared, so the background can't occlude
         if (samplePosition.w == 0.0)
             continue;

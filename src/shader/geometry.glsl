@@ -66,6 +66,7 @@ layout(location = 5) in daxa_f32vec3 FragBitang;
 layout(location = 0) out daxa_f32vec4 outPos;
 layout(location = 1) out daxa_f32vec4 outNormal;
 layout(location = 2) out daxa_f32vec4 outColor;
+layout(location = 3) out daxa_f32     outViewDepth;
 
 
 
@@ -74,6 +75,8 @@ void main()
 {
 
     outPos = FragPos;
+    outViewDepth = FragPos.z;
+
     if(push.hasNormalMap)
     {
         vec3 normal_T = texture(daxa_sampler2D(push.normal_map_view_ID, push.sampler_ID),

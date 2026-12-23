@@ -186,6 +186,11 @@ Progress (dated, oldest first; add a new dated entry, never rewrite an old one):
   Not yet checked on screen by the owner.
 
 Open (current; remove items as they are done):
+- **Two jobs (2026-12-20), each tracked in its own file; update its step table and log there:**
+  `docs/jobs/1_GTAO.md` (owner implements GTAO from the paper, **no code from Claude**) and
+  `docs/jobs/2_ENGINE_FOR_GAMES.md` (frames in flight → measuring → fixed timestep → render list → culling → ... →
+  GPU-driven; references per step and how to find things in Daxa). `docs/jobs/3_INSTANCING.md` (step 9 pulled out:
+  reading list, design questions). `docs/learn/cgltf.md`: glTF/cgltf structure mapped onto `Model::loadmodel`.
 - `Scene::add_skybox` upload bugs that happen to work on this driver (usage is now `TRANSFER_DST`, fixed): the
   `TO_GENERAL` barrier (`ImageBarrierInfo` has no slice, so it covers all 6 layers, from `UNDEFINED`, with
   `src_access = NONE`) runs once per face, in a separate submit, so it may discard or race faces already uploaded. On a
@@ -199,9 +204,6 @@ Open (current; remove items as they are done):
 - Skybox, optional: `viewToWorld * vec4(p, 0)` would drop `cameraPos` (owner understood the `w = 0` idea); sky test
   could be `length(normal.xyz) == 0`. Owner to run the checks: turn, walk (sky must not move), up/down, mirroring.
   `GameObject::createSkybox()` is an empty leftover.
-- Shadow-map pass is dead: "Shadow Depth" task, `shadow_depth_Pipeline`, `shadow_depth_map_ID` in `main.cpp` still run
-  every frame but `lighting.glsl` no longer reads the map. Remove (or keep for comparison, but then
-  `shadow_depth.glsl:21` needs `lightSpace * (model * pos)`).
 - Matrix leftovers in `forward.glsl` (not executed): line 34 `transpose(inverse(model))` per vertex → use
   `inverse_trans_model`; line 30 needs parentheses. `updateTransform()` calls `m_transform.mat4()` twice (nit).
 - Check the bitangent fix on screen: one light above Sponza's bricks, the top edges should be lit.

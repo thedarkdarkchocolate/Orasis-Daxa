@@ -27,8 +27,8 @@
 
 
 daxa::ImageId createDepthAttachment(daxa::Device& GPU, daxa::Swapchain swapchain, daxa::Format format = daxa::Format::D32_SFLOAT);
-daxa::ImageId createAttachment(daxa::Device& GPU, daxa::Swapchain swapchain, daxa::Format format, std::string_view name, daxa::ImageUsageFlags flags = daxa::ImageUsageFlagBits::COLOR_ATTACHMENT | daxa::ImageUsageFlagBits::SHADER_SAMPLED);
-daxa::ImageId createCustomAttachment(daxa::Device& GPU, daxa::Extent2D extent, daxa::Format format, std::string_view name, daxa::ImageUsageFlags flags);
+daxa::ImageId createAttachment(daxa::Device& GPU, daxa::Swapchain swapchain, daxa::Format format, std::string_view name, daxa::ImageUsageFlags flags = daxa::ImageUsageFlagBits::COLOR_ATTACHMENT | daxa::ImageUsageFlagBits::SHADER_SAMPLED, uint32_t mip_level_count = 1);
+daxa::ImageId createCustomAttachment(daxa::Device& GPU, daxa::Extent2D extent, daxa::Format format, std::string_view name, daxa::ImageUsageFlags flags = daxa::ImageUsageFlagBits::COLOR_ATTACHMENT | daxa::ImageUsageFlagBits::SHADER_SAMPLED, uint32_t mip_level_count = 1);
 void recreateTaskImage(daxa::Device& GPU, daxa::Swapchain swapchain, daxa::ImageId& image, daxa::ExternalTaskImage& ext_image);
 
 int main(int argc, char const *argv[])
@@ -67,7 +67,14 @@ int main(int argc, char const *argv[])
     
     // Depth attachment
     daxa::ImageId depthAttachment = createDepthAttachment(GPU, swapchain);
+    
 
+    // GTAO depth attach
+    daxa::ImageId view_space_depth_ID = createCustomAttachment(GPU, swapchain.get_surface_extent(), daxa::Format::R32_SFLOAT, "GTAO depth attachment",
+            daxa::ImageUsageFlagBits::COLOR_ATTACHMENT | daxa::ImageUsageFlagBits::SHADER_SAMPLED | daxa::ImageUsageFlagBits::SHADER_STORAGE, 5);
+
+    daxa::ImageId gtao_output_ID = createCustomAttachment(GPU, swapchain.get_surface_extent(), daxa::Format::R32_SFLOAT, "GTAO output attachment",
+            daxa::ImageUsageFlagBits::COLOR_ATTACHMENT | daxa::ImageUsageFlagBits::SHADER_SAMPLED | daxa::ImageUsageFlagBits::SHADER_STORAGE);
 
     // Create G-Buffer
     daxa::ImageId g_Buffer[3];
@@ -75,9 +82,9 @@ int main(int argc, char const *argv[])
     // Lamda to auto recreate G-buffer on resize
     auto createGBuffer = [&](daxa::Device& GPU, daxa::Swapchain swapchain){
 
-        g_Buffer[0] = createAttachment(GPU, swapchain, daxa::Format::R32G32B32A32_SFLOAT, "Position");
-        g_Buffer[1] = createAttachment(GPU, swapchain, daxa::Format::R16G16B16A16_SFLOAT, "Normals");
-        g_Buffer[2] = createAttachment(GPU, swapchain, daxa::Format::R8G8B8A8_SRGB, "Albido");
+        g_Buffer[0] = createAttachment(GPU, swapchain, daxa::Format::R32G32B32A32_SFLOAT, "Position", daxa::ImageUsageFlagBits::COLOR_ATTACHMENT | daxa::ImageUsageFlagBits::SHADER_SAMPLED | daxa::ImageUsageFlagBits::SHADER_STORAGE);
+        g_Buffer[1] = createAttachment(GPU, swapchain, daxa::Format::R16G16B16A16_SFLOAT, "Normals", daxa::ImageUsageFlagBits::COLOR_ATTACHMENT | daxa::ImageUsageFlagBits::SHADER_SAMPLED | daxa::ImageUsageFlagBits::SHADER_STORAGE);
+        g_Buffer[2] = createAttachment(GPU, swapchain, daxa::Format::R8G8B8A8_SRGB, "Albido", daxa::ImageUsageFlagBits::COLOR_ATTACHMENT | daxa::ImageUsageFlagBits::SHADER_SAMPLED | daxa::ImageUsageFlagBits::SHADER_STORAGE);
         
     };
     
@@ -126,6 +133,7 @@ int main(int argc, char const *argv[])
             .color_attachments = {{.format = daxa::Format::R32G32B32A32_SFLOAT},
                                   {.format = daxa::Format::R16G16B16A16_SFLOAT},
                                   {.format = daxa::Format::R8G8B8A8_SRGB},
+                                  {.format = daxa::Format::R32_SFLOAT}
                                 },
             .depth_test = daxa::DepthTestInfo{
                 .depth_attachment_format = daxa::Format::D32_SFLOAT,
@@ -147,30 +155,6 @@ int main(int argc, char const *argv[])
         
     }
     
-    std::shared_ptr<daxa::RasterPipeline> shadow_depth_Pipeline;
-    {
-        auto result = pipeline_manager.add_raster_pipeline2({
-            .vertex_shader_info = daxa::ShaderCompileInfo2{.source = daxa::ShaderFile{"shadow_depth.glsl"}},
-            .fragment_shader_info = daxa::ShaderCompileInfo2{.source = daxa::ShaderFile{"shadow_depth.glsl"}},
-            .depth_test = daxa::DepthTestInfo{
-                .depth_attachment_format = daxa::Format::D32_SFLOAT,
-                .enable_depth_write = true,
-                .depth_test_compare_op = daxa::CompareOp::LESS_OR_EQUAL,
-            },
-            .raster = {},
-            .name = "mi_shadow_depth_pipline"
-            
-        });
-        
-        if (result.is_err())
-        {
-            std::cerr << result.message() << std::endl;
-            return -1;
-        }
-        
-        shadow_depth_Pipeline = result.value();
-        
-    }
 
     std::shared_ptr<daxa::RasterPipeline> lighting_pipeline;
     {
@@ -291,29 +275,24 @@ int main(int argc, char const *argv[])
         compute_pipeline_Bloom = result.value();
 
     }
-
-    // std::shared_ptr<daxa::RayTracingPipeline> RT_shadows;
-    // {
-    //     auto result = pipeline_manager.add_ray_tracing_pipeline2({
-    //         .source = daxa::ShaderFile{"shadows.glsl"},
-    //         .push_constant_size = sizeof(bloom_ptrs),
-    //         .name = "mi RT shadows",
-    //     });
+    
+    std::shared_ptr<daxa::ComputePipeline> compute_pipeline_GTAO;
+    {
+        auto result = pipeline_manager.add_compute_pipeline2({
+            .source = daxa::ShaderFile{"GTAO.glsl"},
+            .push_constant_size = sizeof(gtao_ptrs),
+            .name = "mi Comput PIpline GTAO blur",
+        });
         
-    //     if (result.is_err())
-    //     {
-    //         std::cerr << result.message() << std::endl;
-    //         return -1;        
-    //     }
+        if (result.is_err())
+        {
+            std::cerr << result.message() << std::endl;
+            return -1;        
+        }
 
-    //     RT_shadows = result.value();
+        compute_pipeline_GTAO = result.value();
 
-    // }
-
-
-
-
-
+    }
 
 
 
@@ -591,13 +570,20 @@ int main(int argc, char const *argv[])
     
     daxa::ExternalTaskImage position_image{{.is_swapchain_image = false, .name = "position"}};
     position_image.set_image(g_Buffer[0]);
+
     daxa::ExternalTaskImage normals_image{{.is_swapchain_image = false, .name = "normals"}};
     normals_image.set_image(g_Buffer[1]);
+
     daxa::ExternalTaskImage albido_image{{.is_swapchain_image = false, .name = "albido"}};
     albido_image.set_image(g_Buffer[2]);
+    
+    daxa::ExternalTaskImage viewDepthImage{{.is_swapchain_image = false, .name = "view depth"}};
+    viewDepthImage.set_image(view_space_depth_ID);
+    
 
     Deferred_Graph.register_image(task_swapchain_image);
     Deferred_Graph.register_image(task_depth_image);
+    Deferred_Graph.register_image(viewDepthImage);
     Deferred_Graph.register_image(position_image);
     Deferred_Graph.register_image(normals_image);
     Deferred_Graph.register_image(albido_image);
@@ -608,6 +594,7 @@ int main(int argc, char const *argv[])
         .color_attachment.writes(position_image)
         .color_attachment.writes(normals_image)
         .color_attachment.writes(albido_image)
+        .color_attachment.writes(viewDepthImage)
         .executes([&](daxa::TaskInterface ti)
         {
             daxa::ImageInfo g_buffer_info = ti.info(position_image.view()).value();
@@ -628,6 +615,11 @@ int main(int argc, char const *argv[])
                             .image_view = ti.get(albido_image).view_ids[0],
                             .load_op = daxa::AttachmentLoadOp::CLEAR,
                             .clear_value = std::array<daxa::f32, 4>{0.f, 0.f, 0.f, 0.f},
+                        },
+                        daxa::RenderAttachmentInfo{
+                            .image_view = ti.get(viewDepthImage).view_ids[0],
+                            .load_op = daxa::AttachmentLoadOp::CLEAR,
+                            .clear_value = std::array<daxa::f32, 4>{-1.f, 0.f, 0.f, 0.f},
                         },
                     },
                 .depth_attachment = daxa::RenderAttachmentInfo{
@@ -679,6 +671,36 @@ int main(int argc, char const *argv[])
 
 
             ti.recorder = std::move(render_recorder).end_renderpass();
+        })
+    );
+
+    daxa::ExternalTaskImage gtao_output_image ({.is_swapchain_image = false, .name = "gtao_output_image"});
+    gtao_output_image.set_image(gtao_output_ID);
+
+    Deferred_Graph.register_image(gtao_output_image);
+
+    Deferred_Graph.add_task(daxa::InlineTask::Compute("GTAO compute")
+        .compute_shader.samples(position_image.view())
+        .compute_shader.samples(normals_image.view())
+        .compute_shader.samples(viewDepthImage.view())
+        .compute_shader.writes(gtao_output_image.view())
+        .executes([&](daxa::TaskInterface ti){
+            
+            daxa::ImageInfo gtao_image_info = ti.info(gtao_output_image.view()).value();
+
+            ti.recorder.set_pipeline(*compute_pipeline_GTAO);
+
+            ti.recorder.push_constant(gtao_ptrs{
+                .gBuffer = GPU.device_address(g_Buffer_views_ID).value(),
+                .viewDepth = ti.get(viewDepthImage).view_ids[0],
+                .extend = to_daxa(glm::vec2(gtao_image_info.size.x, gtao_image_info.size.y)),
+                .proj00 = camera.getProjection()[0][0],
+                .proj11 = camera.getProjection()[1][1],
+                .sampler_ID = clamp_to_edge_sampler,
+                .output_view_ID = ti.get(gtao_output_image).view_ids[0],
+            });
+
+            ti.recorder.dispatch({.x = (gtao_image_info.size.x + 7) / 8, .y = (gtao_image_info.size.y + 7) / 8, .z = 1});
         })
     );
 
@@ -911,6 +933,7 @@ int main(int argc, char const *argv[])
             swapchain.resize();
 
             recreateTaskImage(GPU, swapchain, depthAttachment, task_depth_image);
+            recreateTaskImage(GPU, swapchain, view_space_depth_ID, viewDepthImage);
 
             destroyGBuffer(GPU);
             createGBuffer(GPU, swapchain);
@@ -952,6 +975,7 @@ int main(int argc, char const *argv[])
         ImGui::Begin("UI");
 
         ImGui::LabelText("FPS", "%.f", fps_display);  
+        ImGui::LabelText("Frame time", "%.3f", 1000.f/fps_display);  
         ImGui::SliderFloat("Exposure", &exposure, 0.1f, 10.f);
         ImGui::End();
         ImGui::Render();
@@ -1001,6 +1025,8 @@ int main(int argc, char const *argv[])
 
     destroyGBuffer(GPU);
     GPU.destroy_image(depthAttachment);
+    GPU.destroy_image(view_space_depth_ID);
+    GPU.destroy_image(gtao_output_ID);
     GPU.destroy_image(ssao_image_ID);
     GPU.destroy_image(ssao_blur_image_ID);
     GPU.destroy_image(hdr_image_ID);
@@ -1026,23 +1052,25 @@ daxa::ImageId createDepthAttachment(daxa::Device& GPU, daxa::Swapchain swapchain
     });
 }
 
-daxa::ImageId createAttachment(daxa::Device& GPU, daxa::Swapchain swapchain, daxa::Format format, std::string_view name, daxa::ImageUsageFlags flags)
+daxa::ImageId createAttachment(daxa::Device& GPU, daxa::Swapchain swapchain, daxa::Format format, std::string_view name, daxa::ImageUsageFlags flags, uint32_t mip_level_count)
 {
     daxa::Extent2D extent = swapchain.get_surface_extent();
     
     return GPU.create_image({
         .format = format,
         .size = {extent.x, extent.y, 1},
+        .mip_level_count = mip_level_count,
         .usage = flags,
         .name = name,
     });
 }
 
-daxa::ImageId createCustomAttachment(daxa::Device& GPU, daxa::Extent2D extent, daxa::Format format, std::string_view name, daxa::ImageUsageFlags flags)
+daxa::ImageId createCustomAttachment(daxa::Device& GPU, daxa::Extent2D extent, daxa::Format format, std::string_view name, daxa::ImageUsageFlags flags, uint32_t mip_level_count)
 {
     return GPU.create_image({
         .format = format,
         .size = {extent.x, extent.y, 1},
+        .mip_level_count = mip_level_count,
         .usage = flags,
         .name = name,
     });

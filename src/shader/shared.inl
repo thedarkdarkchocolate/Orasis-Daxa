@@ -133,6 +133,18 @@ struct ssao_blur_ptrs
     daxa_ImageViewId output_view_ID;
 };
 
+struct gtao_ptrs {
+    daxa_BufferPtr(G_Buffer) gBuffer;
+    daxa_ImageViewId viewDepth;
+    daxa_f32vec2 extend;
+
+    float proj00;
+    float proj11;
+
+    daxa_SamplerId sampler_ID;
+    daxa_ImageViewId output_view_ID;
+};
+
 
 struct composite_ptrs
 {

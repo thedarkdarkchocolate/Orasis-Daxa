@@ -2,3 +2,8 @@ build/*
 vcpkg_installed/*
 lib/*
 CLAUDE.md
+GTAO.txt
+docs/*
+src/shader/GTAOexample.glsl
+GTAO paper.pdf
+src/shader/XeGTAO.glsl

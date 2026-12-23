@@ -48,6 +48,7 @@ void main()
 
 #define tlas daxa_accelerationStructureEXT(push.tlas_ID)
 #define fr (deref(push.f_info))
+#define gBuff deref(push.gBuffer).attachments
 
 layout(location = 0) in vec2 FragUV;
 // This frag pos is calculated with z = 1 so max depth 
@@ -96,7 +97,7 @@ bool rayTracingShadowCalculation(vec3 ray_orig, vec3 ray_direction, vec3 normal,
 
 void main()
 {
-    vec3 FragPos = texture(daxa_sampler2D(deref(push.gBuffer).attachments[0], push.sampler_ID), FragUV).xyz;
+    vec3 FragPos = texture(daxa_sampler2D(gBuff[0], push.sampler_ID), FragUV).xyz;
 
     if (FragPos == vec3(0))
     {
@@ -106,8 +107,8 @@ void main()
     }
     vec3 worldFragPos = vec3((fr.viewToWorld) * vec4(FragPos, 1.0));
 
-    vec4 tmpNorm = texture(daxa_sampler2D(deref(push.gBuffer).attachments[1], push.sampler_ID), FragUV);
-    vec3 FragAlbido = texture(daxa_sampler2D(deref(push.gBuffer).attachments[2], push.sampler_ID), FragUV).xyz;
+    vec4 tmpNorm = texture(daxa_sampler2D(gBuff[1], push.sampler_ID), FragUV);
+    vec3 FragAlbido = texture(daxa_sampler2D(gBuff[2], push.sampler_ID), FragUV).xyz;
 
     // The w comp stores light intensity so if the fragment is owned by a light its value is > 0
     if (tmpNorm.w > 0.0)
