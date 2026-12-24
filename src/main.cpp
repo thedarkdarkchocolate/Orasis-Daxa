@@ -70,10 +70,10 @@ int main(int argc, char const *argv[])
     
 
     // GTAO depth attach
-    daxa::ImageId view_space_depth_ID = createCustomAttachment(GPU, swapchain.get_surface_extent(), daxa::Format::R32_SFLOAT, "GTAO depth attachment",
+    daxa::ImageId view_space_depth_ID = createAttachment(GPU, swapchain, daxa::Format::R32_SFLOAT, "GTAO depth attachment",
             daxa::ImageUsageFlagBits::COLOR_ATTACHMENT | daxa::ImageUsageFlagBits::SHADER_SAMPLED | daxa::ImageUsageFlagBits::SHADER_STORAGE, 5);
 
-    daxa::ImageId gtao_output_ID = createCustomAttachment(GPU, swapchain.get_surface_extent(), daxa::Format::R32_SFLOAT, "GTAO output attachment",
+    daxa::ImageId gtao_output_ID = createAttachment(GPU, swapchain, daxa::Format::R32_SFLOAT, "GTAO output attachment",
             daxa::ImageUsageFlagBits::COLOR_ATTACHMENT | daxa::ImageUsageFlagBits::SHADER_SAMPLED | daxa::ImageUsageFlagBits::SHADER_STORAGE);
 
     // Create G-Buffer
@@ -281,7 +281,7 @@ int main(int argc, char const *argv[])
         auto result = pipeline_manager.add_compute_pipeline2({
             .source = daxa::ShaderFile{"GTAO.glsl"},
             .push_constant_size = sizeof(gtao_ptrs),
-            .name = "mi Comput PIpline GTAO blur",
+            .name = "mi Comput PIpline GTAO",
         });
         
         if (result.is_err())
@@ -619,7 +619,7 @@ int main(int argc, char const *argv[])
                         daxa::RenderAttachmentInfo{
                             .image_view = ti.get(viewDepthImage).view_ids[0],
                             .load_op = daxa::AttachmentLoadOp::CLEAR,
-                            .clear_value = std::array<daxa::f32, 4>{-1.f, 0.f, 0.f, 0.f},
+                            .clear_value = daxa::DepthValue(-1),
                         },
                     },
                 .depth_attachment = daxa::RenderAttachmentInfo{
@@ -680,9 +680,9 @@ int main(int argc, char const *argv[])
     Deferred_Graph.register_image(gtao_output_image);
 
     Deferred_Graph.add_task(daxa::InlineTask::Compute("GTAO compute")
-        .compute_shader.samples(position_image.view())
-        .compute_shader.samples(normals_image.view())
-        .compute_shader.samples(viewDepthImage.view())
+        .compute_shader.samples(position_image)
+        .compute_shader.samples(normals_image)
+        .compute_shader.samples(viewDepthImage)
         .compute_shader.writes(gtao_output_image.view())
         .executes([&](daxa::TaskInterface ti){
             
@@ -777,6 +777,7 @@ int main(int argc, char const *argv[])
         .fragment_shader.samples(normals_image.view())
         .fragment_shader.samples(albido_image.view())
         .fragment_shader.samples(ssao_blur_image.view())
+        .fragment_shader.samples(gtao_output_image.view())
         .executes([&](daxa::TaskInterface ti)
         {
             daxa::ImageInfo hdr_image_info = ti.info(hdr_image.view()).value();
@@ -947,6 +948,8 @@ int main(int argc, char const *argv[])
             recreateTaskImage(GPU, swapchain, bloom_image_ID, bloom_image);
             recreateTaskImage(GPU, swapchain, bloom_pong_image_ID, bloom_pong_image);
             
+            recreateTaskImage(GPU, swapchain, gtao_output_ID, gtao_output_image);
+
             recreateTaskImage(GPU, swapchain, ssao_image_ID, ssao_image);
             recreateTaskImage(GPU, swapchain, ssao_blur_image_ID, ssao_blur_image);
 
