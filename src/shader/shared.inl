@@ -136,7 +136,7 @@ struct ssao_blur_ptrs
 struct gtao_ptrs {
     daxa_BufferPtr(G_Buffer) gBuffer;
     daxa_ImageViewId viewDepth;
-    daxa_f32vec2 extend;
+    daxa_f32vec2 extent;
 
     float proj00;
     float proj11;

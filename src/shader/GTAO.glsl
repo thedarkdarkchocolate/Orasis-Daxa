@@ -10,6 +10,7 @@ DAXA_DECL_PUSH_CONSTANT(gtao_ptrs, push)
 layout(local_size_x = 8, local_size_y = 8) in;
 
 const float PI = 3.14159265;
+const float radius = 0.5;
 
 const float sliceRotations[6] = {
     0.0f,          // 0
@@ -28,19 +29,18 @@ float random (vec2 st) {
 }
 
 // http://h14s.p5r.org/2012/09/0x5f3759df.html, [Drobot2014a] Low Level Optimizations for GCN, https://blog.selfshadow.com/publications/s2016-shading-course/activision/s2016_pbs_activision_occlusion.pdf slide 63
-float FastSqrt( float x )
+float fastSqrt( float x )
 {
     return intBitsToFloat( 0x1fbd1df5 + ( floatBitsToInt( x ) >> 1 ) );
 }
 
 // input [-1, 1] and output [0, PI], from https://seblagarde.wordpress.com/2014/12/01/inverse-trigonometric-functions-gpu-optimization-for-amd-gcn-architecture/
-float FastACos( float inX )
+float fastACos( float inX )
 {
-    const float PI = 3.141593;
     const float HALF_PI = 1.570796;
     float x = abs(inX);
     float res = -0.156583 * x + HALF_PI;
-    res *= FastSqrt(1.0 - x);
+    res *= fastSqrt(1.0 - x);
     return (inX >= 0) ? res : PI - res;
 }
 
@@ -49,7 +49,7 @@ vec3 screenSpaceToViewSpace(ivec2 pixel)
 {
     // Reconstruction
     
-    vec2 pixelNDC = (vec2((pixel) / push.extend) - 0.5) * 2.0;
+    vec2 pixelNDC = ((pixel / push.extent) - 0.5) * 2.0;
     // Proj00 = 1/half_width_viewspace and Proj11 = 1/half_height_viewspace
     // Since the dir is calculated to depth 1 we just need to scale it by what the final depth is
     vec3 viewDir = vec3(pixelNDC.xy/vec2(push.proj00, push.proj11), 1);
@@ -67,6 +67,8 @@ void main()
 
     vec3 P = screenSpaceToViewSpace(pixel);
 
+    int totalSearchDistance = int(radius * (push.extent.y / 2) * abs(push.proj11) / P.z);
+
     vec3 omega = normalize(-P);
     vec3 normal = texelFetch(daxa_sampler2D(gBuff[1], push.sampler_ID), pixel, 0).xyz;
  
@@ -83,11 +85,11 @@ void main()
         float c1_max = 0.01, c2_max = 0.01;
 
 
-        for(int j = 1; j <= 20; j++)
+        for(int j = 1; j <= 6; j++)
         {
-            ivec2 currPixel = pixel + ivec2(round(vec2(searchDir * j)));
+            ivec2 currPixel = pixel + ivec2(round(vec2(searchDir * j * totalSearchDistance/6)));
 
-            if(any(lessThan(currPixel, ivec2(0, 0))) || any(greaterThanEqual(currPixel, push.extend))) break;
+            if(any(lessThan(currPixel, ivec2(0, 0))) || any(greaterThanEqual(currPixel, push.extent))) break;
 
             // TODO: reconstruct the 3d position of the pixel using depth (for now continue with this approach and the check how to do that since both are the same)
             // vec3 S1buff = normalize(texelFetch(daxa_sampler2D(gBuff[0], push.sampler_ID), currPixel, 0).xyz - P);
@@ -104,11 +106,11 @@ void main()
 
         }
 
-        for(int j = 2; j <= 20; j++)
+        for(int j = 2; j <= 6; j++)
         {
-            ivec2 opcurrPixel = pixel + ivec2(round(vec2(-searchDir * j)));
+            ivec2 opcurrPixel = pixel + ivec2(round(vec2(-searchDir * j * totalSearchDistance/6)));
 
-            if(any(lessThan(opcurrPixel, ivec2(0, 0))) || any(greaterThanEqual(opcurrPixel, push.extend))) break;
+            if(any(lessThan(opcurrPixel, ivec2(0, 0))) || any(greaterThanEqual(opcurrPixel, push.extent))) break;
 
             // TODO: reconstruct the 3d position of the pixel using depth (for now continue with this approach and the check how to do that since both are the same)
             // vec3 S2buff = texelFetch(daxa_sampler2D(gBuff[0], push.sampler_ID), opcurrPixel, 0).xyz - P;
@@ -127,10 +129,10 @@ void main()
         vec3 searchDir3d = vec3(searchDir.x, -searchDir.y, 0);
         vec3 searchDirPerpOmega = normalize(searchDir3d - omega * dot(searchDir3d, omega));
         vec3 projNormal = normalize(dot(omega, normal) * omega + dot(searchDirPerpOmega, normal) * searchDirPerpOmega);
-        float theta1 = -acos(c1_max), theta2 = acos(c2_max);
+        float theta1 = -fastACos(c1_max), theta2 = fastACos(c2_max);
         
         
-        float gamma = acos(dot(omega, normal));
+        float gamma = fastACos(dot(omega, projNormal));
 
         if (dot(searchDirPerpOmega, projNormal) >= 0) gamma *= -1;
 

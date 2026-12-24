@@ -693,7 +693,7 @@ int main(int argc, char const *argv[])
             ti.recorder.push_constant(gtao_ptrs{
                 .gBuffer = GPU.device_address(g_Buffer_views_ID).value(),
                 .viewDepth = ti.get(viewDepthImage).view_ids[0],
-                .extend = to_daxa(glm::vec2(gtao_image_info.size.x, gtao_image_info.size.y)),
+                .extent = to_daxa(glm::vec2(gtao_image_info.size.x, gtao_image_info.size.y)),
                 .proj00 = camera.getProjection()[0][0],
                 .proj11 = camera.getProjection()[1][1],
                 .sampler_ID = clamp_to_edge_sampler,
